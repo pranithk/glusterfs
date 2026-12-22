@@ -7,6 +7,13 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     python3-requests python3-xattr rpcbind rsync thin-provisioning-tools \
     xfsprogs xxd xxhash yajl-tools
 
+# Ubuntu has no pstack
+sudo tee /usr/local/bin/pstack > /dev/null <<'PSTACK'
+#!/bin/sh
+exec gdb -batch -ex 'thread apply all bt' -p "$1"
+PSTACK
+sudo chmod +x /usr/local/bin/pstack
+
 sudo truncate -s 11G /var/data
 sudo mkfs.xfs -q /var/data
 sudo mkdir -p /d
