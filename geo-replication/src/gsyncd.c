@@ -7,6 +7,7 @@
    later), or the GNU General Public License, version 2 (GPLv2), in all
    cases as published by the Free Software Foundation.
 */
+#include <sys/wait.h>
 #include <glusterfs/compat.h>
 #include <glusterfs/syscall.h>
 
@@ -190,6 +191,26 @@ find_gsyncd(pid_t pid, pid_t ppid, char *name, void *data)
 }
 
 static int
+rsync_accepts(char *option)
+{
+    int status = -1;
+    int null = -1;
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        /* stdout carries the rsync protocol */
+        null = open("/dev/null", O_WRONLY);
+        if (null == -1 || dup2(null, STDOUT_FILENO) == -1 ||
+            dup2(null, STDERR_FILENO) == -1)
+            _exit(127);
+        execlp(RSYNC, RSYNC, option, "--version", NULL);
+        _exit(127);
+    }
+
+    return pid != -1 && waitpid(pid, &status, 0) == pid && status == 0;
+}
+
+static int
 invoke_rsync(int argc, char **argv)
 {
     int i = 0;
@@ -204,6 +225,7 @@ invoke_rsync(int argc, char **argv)
         0,
     };
     int ret = 0;
+    char *nargv[argc + 2];
 
     assert(argv[argc] == NULL);
 
@@ -257,7 +279,20 @@ invoke_rsync(int argc, char **argv)
 
     argv[0] = RSYNC;
 
-    execvp(RSYNC, argv);
+    /*
+     * The target is usually a lazily unmounted cwd, whose link reads as "/".
+     * rsync 3.5 resolves links by their text unless told otherwise, and then
+     * silently skips every file.
+     */
+    if (rsync_accepts("--insecure-links")) {
+        nargv[0] = argv[0];
+        nargv[1] = argv[1];
+        nargv[2] = "--insecure-links";
+        memcpy(&nargv[3], &argv[2], (argc - 1) * sizeof(*argv));
+        execvp(RSYNC, nargv);
+    } else {
+        execvp(RSYNC, argv);
+    }
 
     fprintf(stderr, "exec of " RSYNC " failed\n");
     return 127;
