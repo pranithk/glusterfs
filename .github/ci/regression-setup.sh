@@ -2,7 +2,7 @@
 set -euo pipefail
 
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    acl attr bc bind9-host gdb iproute2 lvm2 net-tools nfs-common openssh-client \
+    acl attr bc bind9-host gdb iproute2 libxml2-utils lvm2 net-tools nfs-common openssh-client \
     openssh-server procps psmisc python3-flask python3-prettytable \
     python3-requests python3-xattr rpcbind rsync thin-provisioning-tools \
     xfsprogs xxd xxhash yajl-tools
