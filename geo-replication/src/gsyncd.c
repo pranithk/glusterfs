@@ -226,7 +226,8 @@ invoke_rsync(int argc, char **argv)
             fprintf(stderr, "sshd ancestor not found\n");
             goto error;
         }
-        if (strcmp(name, "sshd") == 0) {
+        /* OpenSSH 9.8 and later handle connections in "sshd-session" */
+        if (strcmp(name, "sshd") == 0 || strcmp(name, "sshd-session") == 0) {
             GF_FREE(name);
             break;
         }
