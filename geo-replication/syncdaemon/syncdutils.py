@@ -845,18 +845,9 @@ class Popen(subprocess.Popen):
         logging.error(lf("command returned error",
                          cmd=" ".join(self.args),
                          error=self.returncode))
-        lp = ''
-
-        def logerr(l):
-            logging.error(self.args[0] + "> " + l)
-        for l in self.elines:
-            ls = l.split(b'\n')
-            ls[0] = lp + ls[0]
-            lp = ls.pop()
-            for ll in ls:
-                logerr(ll)
-        if lp:
-            logerr(lp)
+        stderr = b''.join(self.elines).decode(errors='replace')
+        for line in stderr.splitlines():
+            logging.error(self.args[0] + "> " + line)
 
     def errfail(self):
         """fail nicely if child did not terminate with success"""
@@ -885,7 +876,7 @@ class Popen(subprocess.Popen):
                 break
             b = os.read(self.stderr.fileno(), 1024)
             if b:
-                elines.append(b.decode())
+                elines.append(b)
             else:
                 break
         self.stderr.close()
