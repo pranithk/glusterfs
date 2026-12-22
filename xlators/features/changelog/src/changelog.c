@@ -1025,6 +1025,7 @@ changelog_create(call_frame_t *frame, xlator_t *this, loc_t *loc, int32_t flags,
 
     priv = this->private;
     CHANGELOG_NOT_ACTIVE_THEN_GOTO(frame, priv, wind);
+    CHANGELOG_IF_INTERNAL_FOP_THEN_GOTO(frame, xdata, wind);
 
     ret = dict_get_gfuuid(xdata, "gfid-req", &gfid);
     if (ret) {
