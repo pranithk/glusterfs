@@ -12,7 +12,7 @@ declare -A seen
 for core in /*.core; do
     [ -e "$core" ] || continue
     program=${core%-*.core}
-    [ -z "${seen[$program]}" ] || continue
+    [ -z "${seen[$program]:-}" ] || continue
     seen[$program]=1
     echo "=== $core"
     gdb -batch -ex 'thread apply all bt' -c "$core"
