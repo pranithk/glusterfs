@@ -32,7 +32,7 @@ TEST mount_nfs $H0:/$V0 $N0 nolock;
 grep nfsnobody /etc/passwd > /dev/null
 if [ $? -eq 1 ]; then
 usr=nobody
-grp=nobody
+grp=$(id -gn nobody)
 else
 usr=nfsnobody
 grp=nfsnobody
