@@ -7,6 +7,10 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     python3-requests python3-xattr rpcbind rsync thin-provisioning-tools \
     xfsprogs xxd xxhash yajl-tools
 
+# The tests expect GNU coreutils, not the Rust one Ubuntu ships by default
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-remove-essential \
+    coreutils-from-gnu coreutils-from-uutils-
+
 # Ubuntu has no pstack
 sudo tee /usr/local/bin/pstack > /dev/null <<'PSTACK'
 #!/bin/sh
