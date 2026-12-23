@@ -150,12 +150,17 @@ changelog_rpc_notify(struct rpc_clnt *rpc, void *mydata, rpc_clnt_event_t event,
 
             LOCK(&crpc->lock);
             {
+                /* we can get here before rpc_clnt_start() returns */
+                crpc->rpc = rpc;
+
+                LOCK(&c_clnt->wait_lock);
                 LOCK(&c_clnt->active_lock);
                 {
                     changelog_select_event(this, selection, crpc->filter);
                     list_move_tail(&crpc->list, &c_clnt->active);
                 }
                 UNLOCK(&c_clnt->active_lock);
+                UNLOCK(&c_clnt->wait_lock);
             }
             UNLOCK(&crpc->lock);
 
@@ -206,7 +211,6 @@ changelog_ev_connector(void *data)
     xlator_t *this = NULL;
     changelog_clnt_t *c_clnt = NULL;
     changelog_rpc_clnt_t *crpc = NULL;
-    gf_boolean_t lock_flag = _gf_false;
 
     c_clnt = data;
     this = c_clnt->this;
@@ -218,34 +222,23 @@ changelog_ev_connector(void *data)
                 pthread_cond_wait(&c_clnt->pending_cond, &c_clnt->pending_lock);
             crpc = list_first_entry(&c_clnt->pending, changelog_rpc_clnt_t,
                                     list);
+            /* must not be done after the connect, which moves it to active */
+            LOCK(&c_clnt->wait_lock);
+            {
+                list_move_tail(&crpc->list, &c_clnt->waitq);
+            }
+            UNLOCK(&c_clnt->wait_lock);
             crpc->rpc = changelog_rpc_client_init(this, crpc, crpc->sock,
                                                   changelog_rpc_notify);
             if (!crpc->rpc) {
                 gf_smsg(this->name, GF_LOG_ERROR, 0,
                         CHANGELOG_MSG_RPC_CONNECT_ERROR, "path=%s", crpc->sock,
                         NULL);
+                list_del_init(&crpc->list);
                 crpc->cleanup(crpc);
-                lock_flag = _gf_true;
-                goto mutex_unlock;
             }
         }
         pthread_mutex_unlock(&c_clnt->pending_lock);
-        LOCK(&crpc->lock);
-        {
-            if (crpc->disconnected != _gf_true) {
-                LOCK(&c_clnt->wait_lock);
-                {
-                    list_move_tail(&crpc->list, &c_clnt->waitq);
-                }
-                UNLOCK(&c_clnt->wait_lock);
-            }
-        }
-        UNLOCK(&crpc->lock);
-    mutex_unlock:
-        if (lock_flag) {
-            pthread_mutex_unlock(&c_clnt->pending_lock);
-            lock_flag = _gf_false;
-        }
     }
 
     return NULL;
