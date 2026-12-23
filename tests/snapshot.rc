@@ -384,7 +384,7 @@ function snap_config()
 
 function check_if_snapd_exist() {
         local pid
-        pid=$(ps aux | grep "snapd" | grep -v grep | awk '{print $2}')
+        pid=$(ps aux | grep glusterfs | grep snapd.pid | grep -v grep | awk '{print $2}')
         if [ -n "$pid" ]; then echo "Y"; else echo "N"; fi
 }
 

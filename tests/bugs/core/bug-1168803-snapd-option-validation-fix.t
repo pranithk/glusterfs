@@ -23,7 +23,7 @@ TEST $CLI volume set $V0 performance.io-cache off
 TEST $CLI volume start $V0
 
 ## Kill snapd daemon and then try to stop the volume which should not fail
-kill $(ps aux | grep glusterfsd | grep snapd | awk '{print $2}')
+kill $(ps aux | grep glusterfs | grep snapd.pid | grep -v grep | awk '{print $2}')
 
 TEST $CLI volume stop $V0
 
