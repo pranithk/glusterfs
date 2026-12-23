@@ -53,6 +53,11 @@ slv_volume = None
 slv_host = None
 
 
+def link_nofollow(src, dst):
+    # os.link() follows a symlink src by default since Python 3.14
+    os.link(src, dst, follow_symlinks=False)
+
+
 class Server(object):
 
     """singleton implemening those filesystem access primitives
@@ -565,7 +570,7 @@ class Server(object):
                 # So if the gfid already exists, it should be
                 # processed as hard link not mknod.
                 elif op in ['MKNOD']:
-                    cmd_ret = errno_wrap(os.link,
+                    cmd_ret = errno_wrap(link_nofollow,
                                          [slink, entry],
                                          [ENOENT, EEXIST], [ESTALE])
                     collect_failure(e, cmd_ret, uid, gid)
@@ -611,7 +616,7 @@ class Server(object):
                         blob = entry_pack_symlink(cls, gfid, bname, e['link'],
                                                   e['stat'])
                 else:
-                    cmd_ret = errno_wrap(os.link,
+                    cmd_ret = errno_wrap(link_nofollow,
                                          [slink, entry],
                                          [ENOENT, EEXIST], [ESTALE])
                     collect_failure(e, cmd_ret, uid, gid)
@@ -657,7 +662,7 @@ class Server(object):
                                 blob = entry_pack_reg_stat(cls, gfid, bname,
                                                            e['stat'])
                             else:
-                                cmd_ret = errno_wrap(os.link, [slink, en],
+                                cmd_ret = errno_wrap(link_nofollow, [slink, en],
                                                     [ENOENT, EEXIST], [ESTALE])
                                 collect_failure(e, cmd_ret, uid, gid)
                 else:
