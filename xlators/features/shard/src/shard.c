@@ -2495,6 +2495,7 @@ shard_common_lookup_shards(call_frame_t *frame, xlator_t *this, inode_t *inode,
     shard_local_t *local = NULL;
     shard_priv_t *priv = NULL;
     gf_boolean_t wind_failed = _gf_false;
+    gf_boolean_t barriered = _gf_false;
     dict_t *xattr_req = NULL;
 
     priv = this->private;
@@ -2503,7 +2504,8 @@ shard_common_lookup_shards(call_frame_t *frame, xlator_t *this, inode_t *inode,
     shard_idx_iter = local->first_block;
     lookup_count = local->last_block - local->create_count;
     local->pls_fop_handler = handler;
-    if (local->lookup_shards_barriered)
+    barriered = local->lookup_shards_barriered;
+    if (barriered)
         local->barrier.waitfor = local->call_count;
 
     /* Build base shard path before appending index of the shard */
@@ -2577,7 +2579,9 @@ shard_common_lookup_shards(call_frame_t *frame, xlator_t *this, inode_t *inode,
         if (!--call_count)
             break;
     }
-    if (local->lookup_shards_barriered) {
+    /* Without a barrier the replies may already have completed the fop and
+     * freed local, so it must not be accessed here. */
+    if (barriered) {
         syncbarrier_wait(&local->barrier, count);
         local->pls_fop_handler(frame, this);
     }
