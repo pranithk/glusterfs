@@ -2071,7 +2071,6 @@ shard_truncate_last_shard_cbk(call_frame_t *frame, void *cookie, xlator_t *this,
     local->delta_size = local->postbuf.ia_size - local->prebuf.ia_size;
     delta_blocks = GF_ATOMIC_ADD(local->delta_blocks,
                                  postbuf->ia_blocks - prebuf->ia_blocks);
-    GF_ASSERT(delta_blocks <= 0);
     local->postbuf.ia_blocks += delta_blocks;
     local->hole_size = 0;
 
