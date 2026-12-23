@@ -14,6 +14,10 @@ exec gdb -batch -ex 'thread apply all bt' -p "$1"
 PSTACK
 sudo chmod +x /usr/local/bin/pstack
 
+# gluster-georep-sshkey and gluster-mountbroker import modules from the prefix
+ls -d /build/install/lib/python3*/site-packages |
+    sudo tee "$(python3 -c 'import site; print(site.getsitepackages()[0])')/glusterfs.pth"
+
 sudo truncate -s 11G /var/data
 sudo mkfs.xfs -q /var/data
 sudo mkdir -p /d
