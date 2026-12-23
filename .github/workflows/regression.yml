@@ -78,12 +78,24 @@ jobs:
           df -h / /d
           ls -l /*.core || true
           sudo tar -czf glusterfs-logs.tar.gz /var/log/glusterfs regression.log
+          cores=$(ls -tr /*.core 2>/dev/null | head -5)
+          if [ -n "$cores" ]; then
+              sudo tar -czf glusterfs-cores.tar.gz $cores /build/install
+          fi
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: regression-logs-${{ matrix.shard }}
           path: glusterfs-logs.tar.gz
+          retention-days: 14
+      - name: Upload core files
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: regression-cores-${{ matrix.shard }}
+          path: glusterfs-cores.tar.gz
+          if-no-files-found: ignore
           retention-days: 14
 
   report:
