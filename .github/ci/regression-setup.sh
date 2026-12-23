@@ -33,4 +33,6 @@ sudo mkdir -p /root/.ssh
 sudo ssh-keygen -q -t rsa -N '' -f /root/.ssh/id_rsa
 sudo cp /root/.ssh/id_rsa.pub /root/.ssh/authorized_keys
 sudo sed -i 's|^PATH="|PATH="/build/install/sbin:/build/install/bin:|' /etc/environment
-sudo systemctl start ssh
+# The non-root geo-replication test copies its key using a password
+echo 'PasswordAuthentication yes' | sudo tee /etc/ssh/sshd_config.d/00-regression.conf
+sudo systemctl restart ssh
