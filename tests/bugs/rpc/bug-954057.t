@@ -28,7 +28,7 @@ TEST mkdir $M0/nobody
 grep nfsnobody /etc/passwd > /dev/null
 if [ $? -eq 1 ]; then
 usr=nobody
-grp=nobody
+grp=$(id -gn nobody)
 else
 usr=nfsnobody
 grp=nfsnobody
