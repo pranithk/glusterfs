@@ -10,6 +10,7 @@
 
 from __future__ import print_function
 import subprocess
+import errno
 import os
 import os.path
 import logging
@@ -581,6 +582,8 @@ def get_selinux_status():
         p1 = subprocess.Popen(getenforce_cli, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE)
     except OSError as oserr:
+        if oserr.errno == errno.ENOENT:
+            return "Disabled"
         log.error("Failed to run the command \"getenforce\". Error: %s" %\
                   oserr)
         return -1
