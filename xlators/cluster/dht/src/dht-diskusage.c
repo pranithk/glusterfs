@@ -228,6 +228,11 @@ dht_is_subvol_filled(xlator_t *this, xlator_t *subvol)
     {
         for (i = 0; i < conf->subvolume_cnt; i++) {
             if (subvol == conf->subvolumes[i]) {
+                /* Until the first statfs reply the usage is unknown, and the
+                 * zeroed figures must not be read as a full subvolume. */
+                if (!conf->du_stats[i].total_blocks)
+                    break;
+
                 if (conf->disk_unit_percent) {
                     if (conf->du_stats[i].avail_percent < conf->min_free_disk) {
                         subvol_filled_space = _gf_true;
