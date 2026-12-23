@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -71,7 +71,7 @@ jobs:
       - name: Prepare test environment
         run: .github/ci/regression-setup.sh
       - name: Run tests
-        run: sudo GITHUB_WORKSPACE="$GITHUB_WORKSPACE" SHARDS=8 SHARD=${{ matrix.shard }} .github/ci/regression.sh
+        run: sudo GITHUB_WORKSPACE="$GITHUB_WORKSPACE" SHARDS=16 SHARD=${{ matrix.shard }} .github/ci/regression.sh
       - name: Collect logs
         if: always()
         run: |
