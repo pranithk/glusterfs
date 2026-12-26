@@ -1,0 +1,174 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tarball:
+    name: Build and verify source tarball
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Validate version and tag
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          TAG_REGEX='^v[0-9]+\.[0-9]+(\.[0-9]+)?((alpha|beta|rc)[0-9]+)?$'
+          DATE_REGEX='^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$'
+
+          if [ -f VERSION ]; then
+            echo "::error::Tracked/leftover VERSION file found ('$(cat VERSION)'). Remove VERSION from the branch so build-aux/pkg-version derives the version from the Git tag."
+            exit 1
+          fi
+
+          prerelease="false"
+          is_tag="false"
+          tag=""
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            is_tag="true"
+            tag="$REF_NAME"
+            if ! [[ "$tag" =~ $TAG_REGEX ]]; then
+              echo "::error::Invalid release tag '$tag'. Expected e.g. v11.3 or v11.3rc0 (no hyphen before rc/alpha/beta)."
+              exit 1
+            fi
+            version="${tag#v}"
+
+            pkg_version="$(./build-aux/pkg-version --version)"
+            if [ "$pkg_version" != "$version" ]; then
+              echo "::error::Version mismatch: tag is '$tag' ($version), but build-aux/pkg-version reports '$pkg_version'."
+              exit 1
+            fi
+          else
+            version="$(./build-aux/pkg-version --version)"
+            if [[ "$version" =~ $DATE_REGEX ]]; then
+              echo "::error::build-aux/pkg-version fell back to date '$version'."
+              exit 1
+            fi
+            tag="v${version}"
+          fi
+
+          if [[ "$version" =~ (alpha|beta|rc)[0-9]+$ ]]; then
+            prerelease="true"
+          fi
+
+          echo "is_tag=$is_tag" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "Validated release: tag=$tag version=$version prerelease=$prerelease"
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            autoconf automake bison build-essential ca-certificates flex git \
+            libacl1-dev libaio-dev libattr1-dev libcurl4-openssl-dev libfuse-dev \
+            libgoogle-perftools-dev libltdl-dev libncurses-dev libreadline-dev \
+            libssl-dev libtirpc-dev libtool liburcu-dev liburing-dev libxml2-dev \
+            libxxhash-dev libyajl-dev pkg-config python3 python3-dev \
+            python3-setuptools rpcsvc-proto uuid-dev zlib1g-dev
+
+      - name: Build official source tarball (make dist)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ./autogen.sh
+          ./configure --disable-gnfs --silent
+          make dist
+
+          tarball="glusterfs-${VERSION}.tar.gz"
+          if [ ! -f "$tarball" ]; then
+            echo "::error::Expected tarball '$tarball' was not produced."
+            ls -la glusterfs-*.tar.gz || true
+            exit 1
+          fi
+
+          sha512sum "$tarball" > "glusterfs-${VERSION}.sha512sum"
+          cat "glusterfs-${VERSION}.sha512sum"
+
+          mkdir -p dist-artifacts
+          cp "$tarball" "glusterfs-${VERSION}.sha512sum" dist-artifacts/
+
+      - name: Verify make dist tarball configures and compiles cleanly
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+
+          tar -xzf "dist-artifacts/glusterfs-${VERSION}.tar.gz" -C "$workdir"
+          srcdir="$workdir/glusterfs-${VERSION}"
+
+          if [ ! -f "$srcdir/VERSION" ]; then
+            echo "::error::VERSION file missing inside make dist tarball."
+            exit 1
+          fi
+
+          tarball_ver="$(cd "$srcdir" && ./build-aux/pkg-version --version)"
+          if [ "$tarball_ver" != "$VERSION" ]; then
+            echo "::error::Tarball version '$tarball_ver' does not match expected '$VERSION'."
+            exit 1
+          fi
+
+          cd "$srcdir"
+          ./configure --disable-gnfs --silent
+          make -j"$(nproc)"
+
+      - name: Upload tarball artifacts (manual dispatch)
+        if: steps.version.outputs.is_tag == 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: glusterfs-${{ steps.version.outputs.version }}-source
+          path: dist-artifacts/*
+          retention-days: 14
+
+      - name: Create or update draft GitHub Release (tag push)
+        if: steps.version.outputs.is_tag == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          tarball="dist-artifacts/glusterfs-${VERSION}.tar.gz"
+          checksum="dist-artifacts/glusterfs-${VERSION}.sha512sum"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            is_draft="$(gh release view "$TAG" --json isDraft --jq '.isDraft')"
+            if [ "$is_draft" != "true" ]; then
+              echo "::error::Release '$TAG' is already published; refusing to overwrite."
+              exit 1
+            fi
+            gh release upload "$TAG" "$tarball" "$checksum" --clobber
+          else
+            notes="Use the official \`glusterfs-${VERSION}.tar.gz\` tarball attached below (verified with \`glusterfs-${VERSION}.sha512sum\`), not GitHub's auto-generated source archive."
+            args=(--draft --title "GlusterFS ${VERSION}" --notes "$notes")
+            if [ "$PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+            fi
+            gh release create "$TAG" "$tarball" "$checksum" "${args[@]}"
+          fi
