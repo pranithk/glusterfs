@@ -317,6 +317,7 @@ AC_DEFUN([GF_SANITIZER_LINK_CHECK], [
 ])
 
 SANITIZER=none
+GF_SANITIZER_FLAGS=""
 
 AC_ARG_ENABLE([asan],
               AS_HELP_STRING([--enable-asan],[Enable Address Sanitizer support]))
@@ -338,6 +339,7 @@ if test "x$enable_asan" = "xyes"; then
                 fi
                 CFLAGS=${saved_CFLAGS}
         fi
+        GF_SANITIZER_FLAGS="${GF_SANITIZER_FLAGS} -fsanitize=address"
         GF_CFLAGS="${GF_CFLAGS} -O2 -g -fsanitize=address -fno-omit-frame-pointer"
 
         dnl See: https://groups.google.com/d/msg/address-sanitizer/SD590XDinfQ/NMUPj_G0BgAJ
@@ -348,7 +350,7 @@ AC_ARG_ENABLE([tsan],
               AS_HELP_STRING([--enable-tsan],[Enable Thread Sanitizer support]))
 if test "x$enable_tsan" = "xyes"; then
         if test "x$SANITIZER" != "xnone"; then
-                AC_MSG_ERROR([only one sanitizer can be enabled at once])
+                AC_MSG_ERROR([--enable-tsan cannot be combined with --enable-$SANITIZER])
         fi
         SANITIZER=tsan
         GF_SANITIZER_LINK_CHECK([thread], [tsan])
@@ -367,6 +369,7 @@ if test "x$enable_tsan" = "xyes"; then
                 fi
                 CFLAGS=${saved_CFLAGS}
         fi
+        GF_SANITIZER_FLAGS="${GF_SANITIZER_FLAGS} -fsanitize=thread"
         GF_CFLAGS="${GF_CFLAGS} -O2 -g -fsanitize=thread -fno-omit-frame-pointer"
         GF_LDFLAGS="${GF_LDFLAGS} -fsanitize=thread"
 fi
@@ -374,14 +377,17 @@ fi
 AC_ARG_ENABLE([ubsan],
               AS_HELP_STRING([--enable-ubsan],[Enable Undefined Behavior Sanitizer support]))
 if test "x$enable_ubsan" = "xyes"; then
-        if test "x$SANITIZER" != "xnone"; then
-                AC_MSG_ERROR([only one sanitizer can be enabled at once])
+        if test "x$SANITIZER" = "xnone"; then
+                SANITIZER=ubsan
+        else
+                SANITIZER="${SANITIZER},ubsan"
         fi
-        SANITIZER=ubsan
         GF_SANITIZER_LINK_CHECK([undefined], [ubsan])
+        GF_SANITIZER_FLAGS="${GF_SANITIZER_FLAGS} -fsanitize=undefined"
         GF_CFLAGS="${GF_CFLAGS} -O2 -g -fsanitize=undefined -fno-omit-frame-pointer"
         GF_LDFLAGS="${GF_LDFLAGS} -fsanitize=undefined"
 fi
+AC_SUBST([GF_SANITIZER_FLAGS])
 
 # Initialize CFLAGS before usage
 dnl Allocator: tcmalloc (the default), the gluster memory pool on top of libc
@@ -1991,9 +1997,11 @@ echo "Building with LTO    : $LTO_BUILD"
 echo
 
 if test "x$SANITIZER" != "xnone"; then
-        UC_SANITIZER=$(echo ${SANITIZER} | tr 'a-z' 'A-Z')
         echo "Note: since glusterfs processes are daemon processes, use"
-        echo "'export ${UC_SANITIZER}_OPTIONS=log_path=/path/to/xxx.log' to collect"
-        echo "sanitizer output. Further details and more options can be"
+        for san in $(echo ${SANITIZER} | tr ',' ' '); do
+                UC_SANITIZER=$(echo ${san} | tr 'a-z' 'A-Z')
+                echo "'export ${UC_SANITIZER}_OPTIONS=log_path=/path/to/${san}.log'"
+        done
+        echo "to collect sanitizer output. Further details and more options can be"
         echo "found at https://github.com/google/sanitizers."
 fi

@@ -809,7 +809,7 @@ function build_tester ()
     then
        cflags="$cflags $(pkg-config glusterfs-api --cflags-only-I --libs-only-L)"
     fi
-    $CC -g -o $(dirname $cfile)/$execname $cfile $cflags
+    $CC -g $GF_SANITIZER_FLAGS -o $(dirname $cfile)/$execname $cfile $cflags
 }
 
 function process_leak_count ()
