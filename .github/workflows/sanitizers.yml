@@ -1,0 +1,300 @@
+name: Sanitizers
+
+on:
+  schedule:
+    # Weekly on Sunday at 02:00 UTC (replaces the old Sunday Jenkins ASan job)
+    - cron: '0 2 * * 0'
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      sanitizer:
+        description: Sanitizer suite to run
+        type: choice
+        default: all
+        options:
+          - all
+          - asan-ubsan
+          - tsan
+      detect_leaks:
+        description: Enable LeakSanitizer (detect_leaks=1) in ASan+UBSan
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request &&
+       (github.event.comment.body == '/run asan' ||
+        startsWith(github.event.comment.body, '/run asan ') ||
+        startsWith(github.event.comment.body, fromJSON('"/run asan\n"')) ||
+        startsWith(github.event.comment.body, fromJSON('"/run asan\r"')) ||
+        github.event.comment.body == '/run tsan' ||
+        startsWith(github.event.comment.body, '/run tsan ') ||
+        startsWith(github.event.comment.body, fromJSON('"/run tsan\n"')) ||
+        startsWith(github.event.comment.body, fromJSON('"/run tsan\r"')) ||
+        github.event.comment.body == '/run sanitizers' ||
+        startsWith(github.event.comment.body, '/run sanitizers ') ||
+        startsWith(github.event.comment.body, fromJSON('"/run sanitizers\n"')) ||
+        startsWith(github.event.comment.body, fromJSON('"/run sanitizers\r"'))) &&
+       contains(fromJSON('["OWNER","MEMBER"]'), github.event.comment.author_association))
+    runs-on: ubuntu-26.04
+    permissions:
+      pull-requests: read
+      statuses: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      run_asan_ubsan: ${{ steps.commit.outputs.run_asan_ubsan }}
+      run_tsan: ${{ steps.commit.outputs.run_tsan }}
+      detect_leaks: ${{ steps.commit.outputs.detect_leaks }}
+    steps:
+      - id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          USER_LOGIN: ${{ github.event.comment.user.login }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          PR: ${{ github.event.issue.number }}
+          INPUT_SANITIZER: ${{ inputs.sanitizer }}
+          INPUT_DETECT_LEAKS: ${{ inputs.detect_leaks }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          run_asan_ubsan=false
+          run_tsan=false
+          detect_leaks=0
+
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+              case "$INPUT_SANITIZER" in
+                  all) run_asan_ubsan=true; run_tsan=true ;;
+                  asan-ubsan) run_asan_ubsan=true ;;
+                  tsan) run_tsan=true ;;
+              esac
+              if [ "$INPUT_DETECT_LEAKS" = "true" ]; then
+                  detect_leaks=1
+              fi
+              echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+              echo "run_asan_ubsan=$run_asan_ubsan" >> "$GITHUB_OUTPUT"
+              echo "run_tsan=$run_tsan" >> "$GITHUB_OUTPUT"
+              echo "detect_leaks=$detect_leaks" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+
+          if [ "$EVENT" != "issue_comment" ]; then
+              echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+              echo "run_asan_ubsan=true" >> "$GITHUB_OUTPUT"
+              echo "run_tsan=true" >> "$GITHUB_OUTPUT"
+              echo "detect_leaks=0" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+
+          perm=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$USER_LOGIN/permission" -q .permission)
+          if [ "$perm" != admin ] && [ "$perm" != write ]; then
+              echo "::notice::$USER_LOGIN does not have write access"
+              exit 0
+          fi
+
+          first_line=$(printf '%s' "$COMMENT_BODY" | head -n 1 | tr -d '\r')
+          case "$first_line" in
+              "/run asan"|"/run asan "*) run_asan_ubsan=true ;;
+              "/run tsan"|"/run tsan "*) run_tsan=true ;;
+              "/run sanitizers"|"/run sanitizers "*) run_asan_ubsan=true; run_tsan=true ;;
+          esac
+
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" -q .head.sha)
+          if [ "$run_asan_ubsan" = "true" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f context=asan-ubsan \
+                  -f state=pending -f target_url="$RUN_URL"
+          fi
+          if [ "$run_tsan" = "true" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f context=tsan \
+                  -f state=pending -f target_url="$RUN_URL"
+          fi
+
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "run_asan_ubsan=$run_asan_ubsan" >> "$GITHUB_OUTPUT"
+          echo "run_tsan=$run_tsan" >> "$GITHUB_OUTPUT"
+          echo "detect_leaks=$detect_leaks" >> "$GITHUB_OUTPUT"
+
+  asan-ubsan:
+    needs: prepare
+    if: needs.prepare.outputs.sha && needs.prepare.outputs.run_asan_ubsan == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    concurrency:
+      group: sanitizers-asan-ubsan-${{ github.event.issue.number || github.ref }}-${{ matrix.shard }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Install dependencies
+        run: .github/ci/setup.sh
+      - name: Build (ASan + UBSan)
+        env:
+          CONFIGURE_FLAGS: --enable-asan --enable-ubsan --disable-mempool
+          EXTRA_CFLAGS: -ftrivial-auto-var-init=pattern
+        run: .github/ci/build.sh
+      - name: Prepare test environment
+        run: .github/ci/regression-setup.sh
+      - name: Run tests
+        env:
+          DETECT_LEAKS: ${{ needs.prepare.outputs.detect_leaks }}
+        run: >-
+          sudo env
+          GITHUB_WORKSPACE="$GITHUB_WORKSPACE"
+          SHARDS=16
+          SHARD=${{ matrix.shard }}
+          SANITIZER_LOG_DIR=/var/log/glusterfs-sanitizers
+          ASAN_OPTIONS="log_path=/var/log/glusterfs-sanitizers/sanitizer.log:detect_stack_use_after_return=1:strict_string_checks=1:check_initialization_order=1:strict_init_order=1:detect_leaks=${DETECT_LEAKS}"
+          UBSAN_OPTIONS="log_path=/var/log/glusterfs-sanitizers/sanitizer.log:print_stacktrace=1:halt_on_error=0"
+          .github/ci/regression.sh
+      - name: Collect logs
+        if: always()
+        run: |
+          df -h / /d
+          ls -l /*.core || true
+          logs=()
+          for p in /var/log/glusterfs /var/log/glusterfs-sanitizers regression.log; do
+              [ -e "$p" ] && logs+=("$p")
+          done
+          if [ ${#logs[@]} -gt 0 ]; then
+              sudo tar -czf glusterfs-logs.tar.gz "${logs[@]}"
+          fi
+          cores=$(ls -tr /*.core 2>/dev/null | head -5)
+          if [ -n "$cores" ]; then
+              sudo tar -czf glusterfs-cores.tar.gz $cores /build/install
+          fi
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: asan-ubsan-logs-${{ matrix.shard }}
+          path: glusterfs-logs.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload core files
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: asan-ubsan-cores-${{ matrix.shard }}
+          path: glusterfs-cores.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+  tsan:
+    needs: prepare
+    if: needs.prepare.outputs.sha && needs.prepare.outputs.run_tsan == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    concurrency:
+      group: sanitizers-tsan-${{ github.event.issue.number || github.ref }}-${{ matrix.shard }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Install dependencies
+        run: .github/ci/setup.sh
+      - name: Build (TSan)
+        env:
+          CONFIGURE_FLAGS: --enable-tsan --disable-mempool
+        run: .github/ci/build.sh
+      - name: Prepare test environment
+        run: .github/ci/regression-setup.sh
+      - name: Run tests
+        run: >-
+          sudo env
+          GITHUB_WORKSPACE="$GITHUB_WORKSPACE"
+          SHARDS=16
+          SHARD=${{ matrix.shard }}
+          SANITIZER_LOG_DIR=/var/log/glusterfs-sanitizers
+          TSAN_OPTIONS="log_path=/var/log/glusterfs-sanitizers/tsan.log:halt_on_error=0"
+          .github/ci/regression.sh
+      - name: Collect logs
+        if: always()
+        run: |
+          df -h / /d
+          ls -l /*.core || true
+          logs=()
+          for p in /var/log/glusterfs /var/log/glusterfs-sanitizers regression.log; do
+              [ -e "$p" ] && logs+=("$p")
+          done
+          if [ ${#logs[@]} -gt 0 ]; then
+              sudo tar -czf glusterfs-logs.tar.gz "${logs[@]}"
+          fi
+          cores=$(ls -tr /*.core 2>/dev/null | head -5)
+          if [ -n "$cores" ]; then
+              sudo tar -czf glusterfs-cores.tar.gz $cores /build/install
+          fi
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tsan-logs-${{ matrix.shard }}
+          path: glusterfs-logs.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload core files
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tsan-cores-${{ matrix.shard }}
+          path: glusterfs-cores.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    needs: [prepare, asan-ubsan, tsan]
+    if: >-
+      always() && github.event_name == 'issue_comment' &&
+      needs.prepare.outputs.sha
+    runs-on: ubuntu-26.04
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          RUN_ASAN_UBSAN: ${{ needs.prepare.outputs.run_asan_ubsan }}
+          RUN_TSAN: ${{ needs.prepare.outputs.run_tsan }}
+          ASAN_UBSAN_RESULT: ${{ needs.asan-ubsan.result }}
+          TSAN_RESULT: ${{ needs.tsan.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          report_status() {
+              local ctx=$1 result=$2 state
+              local current_url
+              current_url=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" \
+                  -q ".statuses[] | select(.context == \"$ctx\") | .target_url")
+              if [ -n "$current_url" ] && [ "$current_url" != "$RUN_URL" ]; then
+                  return 0
+              fi
+              case "$result" in
+                  success) state=success ;;
+                  cancelled) state=error ;;
+                  *) state=failure ;;
+              esac
+              gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f context="$ctx" \
+                  -f state="$state" -f target_url="$RUN_URL"
+          }
+
+          if [ "$RUN_ASAN_UBSAN" = "true" ]; then
+              report_status asan-ubsan "$ASAN_UBSAN_RESULT"
+          fi
+          if [ "$RUN_TSAN" = "true" ]; then
+              report_status tsan "$TSAN_RESULT"
+          fi
